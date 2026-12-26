@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { connectDatabase, disconnectDatabase, isUsingInMemoryDb } from './db/connection.js';
 import { bootstrapAdminAccount } from './services/adminBootstrap.js';
+import { commentaryQueue } from './services/ai/commentary.js';
 import { resolveAiProvider } from './services/ai/provider.js';
 import { ensureDemoMatchExists } from './services/ballEngine.js';
 import { demoSimulator } from './services/simulator.js';
@@ -34,6 +35,7 @@ async function bootstrap(): Promise<void> {
   });
 
   await demoSimulator.start();
+  void commentaryQueue.recoverPendingCommentary();
 
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}; shutting down gracefully...`);

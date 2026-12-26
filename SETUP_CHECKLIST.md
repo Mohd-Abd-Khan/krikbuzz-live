@@ -2,6 +2,21 @@
 
 Complete these steps after obtaining your external credentials. Never commit `.env` or paste secrets into source files.
 
+## 0. Local Development `.env` Setup
+The backend loads `.env` from the repository root (`d:\Antigravity_Workspace\15_krickBuzz\.env`) via `dotenv` in `server/src/config/env.ts` before validating variables or connecting to MongoDB/Gemini.
+
+- [ ] Ensure `.env` exists at the project root (copy from `.env.example` if missing: `Copy-Item .env.example .env`).
+- [ ] Add your **MongoDB Atlas** SRV connection string to `MONGODB_URI` (replacing `<username>`, `<password>`, and `<cluster>`). Keep `ALLOW_IN_MEMORY_DB=false` when testing against Atlas.
+- [ ] Ensure your current machine's IP address is allowed in MongoDB Atlas **Network Access**.
+- [ ] Add your **Google Gemini API key** to `GEMINI_API_KEY` (never add a `VITE_` prefix).
+- [ ] Set a strong `JWT_SECRET` (at least 32 random characters).
+- [ ] Set `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` (at least 8 characters) to bootstrap your admin account.
+- [ ] Verify `.env` stays ignored by Git (`git status` must never show `.env`).
+- [ ] Start the backend with `npm run dev` and confirm startup logs show:
+  - `dbMode: "mongodb"` (not `in-memory`)
+  - `aiMode: "gemini (gemini-3.5-flash-lite)"` (not `deterministic fallback`)
+- [ ] Start the frontend in a second terminal with `npm run dev:client` and open `http://localhost:5173`.
+
 ## 1. MongoDB Atlas (Mandatory for Production)
 - [ ] Create a free/paid MongoDB Atlas cluster.
 - [ ] Create a database user with read/write access to the `krikbuzz` database.

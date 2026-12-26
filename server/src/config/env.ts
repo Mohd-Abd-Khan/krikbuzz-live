@@ -1,29 +1,49 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Resolve `.env` deterministically from the repository root (`15_krickBuzz/.env`),
+// whether running from compiled output (`dist-server/config`) or TS source (`server/src/config`).
+const envCandidates = [
+  path.resolve(__dirname, '../../.env'),
+  path.resolve(__dirname, '../../../.env'),
+  path.resolve(process.cwd(), '.env'),
+];
+export const ENV_FILE_PATH = envCandidates.find((p) => fs.existsSync(p)) ?? envCandidates[0];
+dotenv.config({ path: ENV_FILE_PATH });
+
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
-  MONGODB_URI: z.string().trim().optional(),
+  MONGODB_URI: z.preprocess(emptyToUndefined, z.string().trim().optional()),
   ALLOW_IN_MEMORY_DB: z
     .string()
     .optional()
     .transform((val) => val === 'true' || val === '1'),
-  JWT_SECRET: z.string().optional(),
+  JWT_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
   JWT_EXPIRES_IN: z.string().default('7d'),
   ADMIN_NAME: z.string().trim().min(1).default('Match Admin'),
-  ADMIN_EMAIL: z.string().trim().email().optional(),
-  ADMIN_PASSWORD: z.string().min(8).optional(),
+  ADMIN_EMAIL: z.preprocess(emptyToUndefined, z.string().trim().email().optional()),
+  ADMIN_PASSWORD: z.preprocess(emptyToUndefined, z.string().min(8).optional()),
   DEMO_SIMULATOR_ENABLED: z
     .string()
     .optional()
     .transform((val) => val !== 'false' && val !== '0'),
   DEMO_BALL_INTERVAL_MS: z.coerce.number().int().min(200).max(60000).default(2500),
-  GEMINI_API_KEY: z.string().trim().optional(),
-  GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
+  GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  GEMINI_MODEL: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().min(1).default('gemini-3.5-flash-lite'),
+  ),
   AI_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(8000),
   AI_COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
 });

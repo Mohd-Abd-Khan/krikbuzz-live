@@ -16,6 +16,7 @@ export interface MatchStreamState {
   balls: BallRecord[];
   chatMessages: ChatMessage[];
   leaderboard: LeaderboardEntry[];
+  summaryHighlights: string[];
   connectionState: ConnectionState;
   reconnectAttempt: number;
   isStaleOffline: boolean;
@@ -33,6 +34,7 @@ export function useMatchStream(matchId: string): MatchStreamState {
   const [balls, setBalls] = useState<BallRecord[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [summaryHighlights, setSummaryHighlights] = useState<string[]>([]);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [isStaleOffline, setIsStaleOffline] = useState(false);
@@ -87,14 +89,16 @@ export function useMatchStream(matchId: string): MatchStreamState {
     setBalls([]);
     setChatMessages([]);
     setLeaderboard([]);
+    setSummaryHighlights([]);
 
     async function bootstrap() {
       let initialSeq = 0;
       try {
-        const [matchRes, chatRes, lbRes] = await Promise.all([
+        const [matchRes, chatRes, lbRes, sumRes] = await Promise.all([
           api.getMatch(matchId),
           api.getChatHistory(matchId),
           api.getLeaderboard(matchId),
+          api.getSummary(matchId).catch(() => ({ highlights: [] as string[], source: 'fallback' as const })),
         ]);
 
         if (cancelled) return;
@@ -104,6 +108,7 @@ export function useMatchStream(matchId: string): MatchStreamState {
         setScoreboard(matchRes.scoreboard);
         setChatMessages(chatRes.messages);
         setLeaderboard(lbRes.leaderboard);
+        setSummaryHighlights(sumRes.highlights ?? []);
         setIsStaleOffline(false);
         setCachedAt(null);
         saveScorecardSnapshot(matchId, matchRes.match, matchRes.scoreboard);
@@ -170,12 +175,8 @@ export function useMatchStream(matchId: string): MatchStreamState {
                     typeof evt.statusNote === 'string'
                       ? evt.statusNote
                       : matchRef.current.statusNote,
-                  currentInnings:
-                    typeof evt.nextInnings === 'number'
-                      ? evt.nextInnings
-                      : sb.currentInnings,
-                  cycle:
-                    typeof evt.nextCycle === 'number' ? evt.nextCycle : sb.cycle,
+                  currentInnings: sb.currentInnings,
+                  cycle: sb.cycle,
                   battingTeam: sb.battingTeam,
                   bowlingTeam: sb.bowlingTeam,
                 };
@@ -186,6 +187,32 @@ export function useMatchStream(matchId: string): MatchStreamState {
             } else {
               void refreshMatch();
             }
+            return;
+          }
+
+          if (evt.type === 'innings_change' && evt.scoreboard) {
+            const sb = evt.scoreboard as MatchScoreboard;
+            setScoreboard(sb);
+            setIsStaleOffline(false);
+            setCachedAt(null);
+            if (matchRef.current) {
+              const updatedMatch: MatchSummary = {
+                ...matchRef.current,
+                cycle: typeof evt.cycle === 'number' ? evt.cycle : sb.cycle,
+                currentInnings: typeof evt.innings === 'number' ? evt.innings : sb.currentInnings,
+                battingTeam: typeof evt.battingTeam === 'string' ? evt.battingTeam : sb.battingTeam,
+                bowlingTeam: typeof evt.bowlingTeam === 'string' ? evt.bowlingTeam : sb.bowlingTeam,
+                statusNote: typeof evt.statusNote === 'string' ? evt.statusNote : matchRef.current.statusNote,
+              };
+              matchRef.current = updatedMatch;
+              setMatch(updatedMatch);
+              saveScorecardSnapshot(matchId, updatedMatch, sb);
+            }
+            return;
+          }
+
+          if (evt.type === 'innings_summary' && Array.isArray(evt.highlights)) {
+            setSummaryHighlights(evt.highlights as string[]);
             return;
           }
 
@@ -254,6 +281,7 @@ export function useMatchStream(matchId: string): MatchStreamState {
     balls,
     chatMessages,
     leaderboard,
+    summaryHighlights,
     connectionState,
     reconnectAttempt,
     isStaleOffline,

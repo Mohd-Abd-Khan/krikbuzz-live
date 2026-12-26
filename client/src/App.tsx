@@ -40,7 +40,6 @@ function Dashboard() {
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [activeMatchId, setActiveMatchId] = useState('demo');
   const [activeTab, setActiveTab] = useState<TabKey>('commentary');
-  const [summaryHighlights, setSummaryHighlights] = useState<string[]>([]);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   const stream = useMatchStream(activeMatchId);
@@ -58,20 +57,6 @@ function Dashboard() {
         // Ignore; useMatchStream handles error/offline cache
       });
   }, [activeMatchId]);
-
-  useEffect(() => {
-    if (!stream.scoreboard || stream.scoreboard.active.totalDeliveries === 0) return;
-    let cancelled = false;
-    api
-      .getSummary(activeMatchId)
-      .then((res) => {
-        if (!cancelled) setSummaryHighlights(res.highlights);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeMatchId, Math.floor((stream.scoreboard?.active.legalBalls ?? 0) / 6)]);
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100">
@@ -123,7 +108,7 @@ function Dashboard() {
               isStaleOffline={stream.isStaleOffline}
               cachedAt={stream.cachedAt}
               lastSeq={stream.lastSeq}
-              summaryHighlights={summaryHighlights}
+              summaryHighlights={stream.summaryHighlights}
             />
 
             <AdminControls matchId={activeMatchId} />

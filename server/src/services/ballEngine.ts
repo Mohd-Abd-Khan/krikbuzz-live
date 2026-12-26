@@ -9,6 +9,7 @@ import { type IMatch, MatchModel } from '../db/models/Match.js';
 import { DEMO_MATCH_ID, DEMO_MATCH_SEED, pickBowlers } from '../utils/cricketData.js';
 import { logger } from '../utils/logger.js';
 import { commentaryQueue } from './ai/commentary.js';
+import { generateAndPersistInningsSummary } from './ai/inningsSummary.js';
 import { scoreCompletedOver } from './predictions.js';
 import {
   type BallLike,
@@ -261,6 +262,8 @@ export async function generateNextBall(
 
     const completedInnings = match.currentInnings;
     const completedCycle = match.cycle;
+    const completedBattingTeam = match.battingTeam;
+    const completedBowlingTeam = match.bowlingTeam;
 
     match.lastSeq = seq;
     match.status = 'live';
@@ -321,6 +324,33 @@ export async function generateNextBall(
       nextInnings: inningsChanged ? match.currentInnings : undefined,
     });
 
+    // 2b. Synchronize innings / cycle transitions immediately with a single authoritative event
+    if (inningsChanged || cycleRolledOver) {
+      const transitionScoreboard = computeMatchScoreboard({
+        matchId: match.matchId,
+        cycle: match.cycle,
+        currentInnings: match.currentInnings,
+        battingTeam: match.battingTeam,
+        bowlingTeam: match.bowlingTeam,
+        status: match.status,
+        oversPerInnings: match.oversPerInnings,
+        balls: cycleRolledOver ? [] : updatedCycleBalls,
+        lastSeq: seq,
+      });
+
+      wsHub.broadcast(matchId, {
+        type: 'innings_change',
+        matchId: match.matchId,
+        cycle: match.cycle,
+        innings: match.currentInnings,
+        battingTeam: match.battingTeam,
+        bowlingTeam: match.bowlingTeam,
+        statusNote: match.statusNote,
+        target: transitionScoreboard.target,
+        scoreboard: transitionScoreboard,
+      });
+    }
+
     // 3. Score predictions if an over just completed (or innings ended mid-over)
     if (overCompleted || inningsDone || targetChased) {
       void scoreCompletedOver({
@@ -332,6 +362,24 @@ export async function generateNextBall(
         logger.error('Failed to score completed over', {
           matchId,
           over,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+
+    // 3b. Generate & persist 3-highlight AI innings summary ONLY when an innings ends (G2)
+    if (inningsChanged || cycleRolledOver || (inningsDone && completedInnings === 2) || targetChased) {
+      void generateAndPersistInningsSummary({
+        matchId,
+        cycle: completedCycle,
+        innings: completedInnings,
+        battingTeam: completedBattingTeam,
+        bowlingTeam: completedBowlingTeam,
+        oversPerInnings: match.oversPerInnings,
+      }).catch((err: unknown) => {
+        logger.error('Failed to generate innings summary', {
+          matchId,
+          innings: completedInnings,
           error: err instanceof Error ? err.message : String(err),
         });
       });

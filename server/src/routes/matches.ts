@@ -2,11 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { BallModel } from '../db/models/Ball.js';
 import { CommentaryModel } from '../db/models/Commentary.js';
+import { InningsSummaryModel } from '../db/models/InningsSummary.js';
 import { MatchModel } from '../db/models/Match.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { validateBody } from '../middleware/validate.js';
-import { generateWithAi, resolveAiProvider } from '../services/ai/provider.js';
+import { resolveAiProvider } from '../services/ai/provider.js';
 import {
   type ControlledBallInput,
   generateNextBall,
@@ -148,69 +149,42 @@ matchesRouter.get('/:id/commentary', async (req, res, next) => {
   }
 });
 
-// GET /api/matches/:id/summary — bonus AI innings summary with 3 grounded highlights
+// GET /api/matches/:id/summary — returns persisted 3-highlight innings summaries (generated on innings completion)
 matchesRouter.get('/:id/summary', async (req, res, next) => {
   try {
     const matchId = req.params.id.trim();
-    const result = await getMatchScoreboardFromDb(matchId);
-    if (!result) {
+    const matchExists = await MatchModel.findOne({ matchId }).select('cycle').lean();
+    if (!matchExists) {
       throw new AppError(404, 'Match not found', 'MATCH_NOT_FOUND');
     }
-    const { scoreboard } = result;
-    const active = scoreboard.active;
 
-    if (active.totalDeliveries === 0) {
+    const summaries = await InningsSummaryModel.find({
+      matchId,
+      cycle: matchExists.cycle,
+    })
+      .sort({ innings: -1 })
+      .lean();
+
+    const latest = summaries[0] ?? null;
+    if (!latest) {
       res.json({
-        highlights: ['Match is ready to start — waiting for the first delivery.'],
-        source: 'fallback',
+        highlights: [],
+        summaries: [],
+        source: null,
+        status: 'pending_innings_completion',
       });
       return;
     }
 
-    const topBatter = [...active.batters].sort((a, b) => b.runs - a.runs)[0];
-    const topBowler = [...active.bowlers].sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0];
-    const fallbackHighlights = [
-      `${scoreboard.battingTeam} are ${active.totalRuns}/${active.wickets} in ${active.overs} overs (RR ${active.runRate}).`,
-      topBatter
-        ? `Top scorer: ${topBatter.name} with ${topBatter.runs} (${topBatter.balls}b, ${topBatter.fours}x4, ${topBatter.sixes}x6).`
-        : 'Batting innings underway.',
-      topBowler
-        ? `Best bowling so far: ${topBowler.name} (${topBowler.wickets}/${topBowler.runsConceded} in ${topBowler.overs} ov).`
-        : 'Bowling attack rotating tightly.',
-    ];
-
-    const aiSummary = await generateWithAi({
-      systemPrompt:
-        'Provide exactly 3 concise cricket innings highlights grounded ONLY in the supplied JSON stats. Return a JSON array of 3 strings.',
-      userPrompt: JSON.stringify({
-        battingTeam: scoreboard.battingTeam,
-        runs: active.totalRuns,
-        wickets: active.wickets,
-        overs: active.overs,
-        runRate: active.runRate,
-        topBatter,
-        topBowler,
-      }),
-      maxTokens: 150,
-      temperature: 0.2,
+    res.json({
+      highlights: latest.highlights,
+      source: latest.source,
+      provider: latest.provider,
+      innings: latest.innings,
+      cycle: latest.cycle,
+      summaries,
+      status: 'completed',
     });
-
-    if (aiSummary?.text) {
-      try {
-        const matchArr = aiSummary.text.match(/\[[\s\S]*\]/);
-        if (matchArr) {
-          const parsed = JSON.parse(matchArr[0]) as unknown;
-          if (Array.isArray(parsed) && parsed.length === 3 && parsed.every((i) => typeof i === 'string')) {
-            res.json({ highlights: parsed, source: 'ai', provider: aiSummary.provider });
-            return;
-          }
-        }
-      } catch {
-        // Fallback below
-      }
-    }
-
-    res.json({ highlights: fallbackHighlights, source: 'fallback' });
   } catch (err) {
     next(err);
   }

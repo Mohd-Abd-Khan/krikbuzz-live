@@ -39,6 +39,22 @@ describe('Over Predictions & Live Leaderboard', () => {
       .send({ innings: 1, over: 1, bucket: '100+' });
     expect(invalid.status).toBe(400);
 
+    // Arbitrary future over rejected (must predict exact next upcoming over 1)
+    const futureOver = await request(ctx.app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${t1}`)
+      .send({ innings: 1, over: 5, bucket: '6-10' });
+    expect(futureOver.status).toBe(409);
+    expect(futureOver.body.code).toBe('INVALID_TARGET_OVER');
+
+    // Future innings rejected
+    const futureInnings = await request(ctx.app)
+      .post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${t1}`)
+      .send({ innings: 2, over: 1, bucket: '6-10' });
+    expect(futureInnings.status).toBe(409);
+    expect(futureInnings.body.code).toBe('INVALID_INNINGS');
+
     // Valid predictions before over 1 begins
     const p1 = await request(ctx.app)
       .post('/api/matches/demo/predictions')

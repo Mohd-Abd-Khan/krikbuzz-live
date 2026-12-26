@@ -7,6 +7,7 @@ import { BallModel } from '../server/src/db/models/Ball.js';
 import { ChatMessageModel } from '../server/src/db/models/ChatMessage.js';
 import { CommentaryModel } from '../server/src/db/models/Commentary.js';
 import { CounterModel } from '../server/src/db/models/Counter.js';
+import { InningsSummaryModel } from '../server/src/db/models/InningsSummary.js';
 import { MatchModel } from '../server/src/db/models/Match.js';
 import { PredictionModel } from '../server/src/db/models/Prediction.js';
 import { UserModel } from '../server/src/db/models/User.js';
@@ -72,6 +73,7 @@ export async function resetDatabase(): Promise<void> {
     PredictionModel.deleteMany({}),
     ChatMessageModel.deleteMany({}),
     CommentaryModel.deleteMany({}),
+    InningsSummaryModel.deleteMany({}),
   ]);
   await ensureDemoMatchExists();
 }

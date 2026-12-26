@@ -27,7 +27,7 @@ let mongo: MongoMemoryServer | null = null;
 export async function startTestServer(): Promise<TestContext> {
   process.env.NODE_ENV = 'test';
   process.env.DEMO_SIMULATOR_ENABLED = 'false';
-  process.env.AI_PROVIDER = 'none';
+  delete process.env.GEMINI_API_KEY;
 
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());

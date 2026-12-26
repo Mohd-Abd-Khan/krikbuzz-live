@@ -3,7 +3,6 @@ import { URL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { BallModel } from '../db/models/Ball.js';
 import { logger } from '../utils/logger.js';
-import { redisPubSub } from './redisPubSub.js';
 import { serializeBall } from './scoring.js';
 
 export interface WsOutgoingEvent {
@@ -62,10 +61,6 @@ class WebSocketHub {
     this.heartbeatTimer = setInterval(() => this.runHeartbeat(), HEARTBEAT_INTERVAL_MS);
     this.heartbeatTimer.unref();
 
-    void redisPubSub.initialize((matchId, payload) => {
-      this.broadcastLocal(matchId, payload as WsOutgoingEvent);
-    });
-
     logger.info('WebSocket hub attached on /ws');
   }
 
@@ -74,7 +69,6 @@ class WebSocketHub {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
-    await redisPubSub.close();
 
     if (this.wss) {
       for (const room of this.rooms.values()) {
@@ -103,7 +97,6 @@ class WebSocketHub {
 
   public broadcast(matchId: string, event: WsOutgoingEvent): void {
     this.broadcastLocal(matchId, event);
-    redisPubSub.publish(matchId, event);
   }
 
   private broadcastLocal(matchId: string, event: WsOutgoingEvent): void {

@@ -1,6 +1,6 @@
 # Krikbuzz Live — Real-Time Cricket Match Centre
 
-A production-quality, full-stack real-time cricket match centre featuring a continuously running live demo match (`demo`), race-safe WebSocket replay, over-run predictions with a live leaderboard, rate-limited & moderated fan chat, asynchronous ball-by-ball AI commentary, and evidence-grounded **Ask the Match** Q&A.
+A production-quality, full-stack real-time cricket match centre featuring a continuously running live demo match (`demo`), race-safe WebSocket replay, over-run predictions with a live leaderboard, rate-limited & moderated fan chat, asynchronous ball-by-ball commentary, and evidence-grounded **Ask the Match** Q&A.
 
 ---
 
@@ -13,25 +13,25 @@ A production-quality, full-stack real-time cricket match centre featuring a cont
 - **Authentication & Server-Side RBAC**: `bcryptjs` password hashing, JWT auth, Zod validation, `fan`/`admin` roles enforced strictly on the backend (public signup always creates `fan`), admin bootstrap via environment variables.
 - **Over Predictions & Live Leaderboard**: Predictions for upcoming 1-based overs (`0-5`, `6-10`, `11+`), locked automatically once the over begins, DB-enforced uniqueness per fan per over/innings/cycle, 10/3/0 scoring on over completion, real-time leaderboard broadcast.
 - **Fan Chat & Moderation**: Match-specific real-time chat with 5 messages / 10 seconds sliding-window rate limiting (`HTTP 429`), server-side moderation returning `HTTP 422` on abusive content, persisted and broadcast.
-- **Non-Blocking Ball-by-Ball AI Commentary**: Bounded-concurrency async queue generates one concise line per delivery grounded strictly in that ball's data. Slow/unavailable AI never blocks ball delivery.
+- **Non-Blocking Ball-by-Ball AI Commentary**: Bounded-concurrency async queue generates one concise line per delivery via Google Gemini (with deterministic fallback when unconfigured). Slow/unavailable AI never blocks ball delivery.
 - **Grounded Ask the Match**: Queries persisted DB data + backend stats engine, applies prompt-injection guards, verifies numeric grounding, and replies `"I cannot determine that from the currently available match data."` when data is unavailable.
 - **Responsive Mobile-First UI**: Dark navy broadcast dashboard with live status, reconnection indicator, ball-by-ball timeline, full scorecard, predictions, leaderboard, fan chat, Ask AI, auth modal, and admin simulation controls.
 
 ### Bonus Features (Completed)
 - **PWA + Offline Scorecard Caching**: Valid `manifest.webmanifest`, service worker app-shell caching (`sw.js`), and `localStorage` scorecard snapshot with clear stale-data banner when offline.
 - **Voice Input for Ask the Match**: Web Speech API microphone button (on supported browsers).
-- **AI Innings Snapshot**: 3 grounded innings highlights displayed beneath the scoreboard.
-- **Optional Redis Pub/Sub Bridge**: Ready for multi-instance horizontal WebSocket scaling via `REDIS_URL` while running cleanly in single-instance mode without it.
+- **Innings Snapshot Highlights**: 3 grounded innings highlights displayed beneath the scoreboard.
 
 ---
 
 ## Technology Stack
 
 - **Frontend**: React 18, TypeScript, Vite 6, Tailwind CSS v4, Lucide Icons
-- **Backend**: Node.js (≥20), Express 4, TypeScript, Native `ws` WebSocket server
-- **Database**: MongoDB with Mongoose 8 (plus `mongodb-memory-server` for automated tests and optional local dev)
+- **Backend**: Node.js (≥20), Express 4, TypeScript, native `ws` WebSocket server
+- **Database**: MongoDB Atlas with Mongoose 8 (`mongodb-memory-server` used only for automated tests and opt-in local dev)
 - **Auth & Security**: `bcryptjs`, `jsonwebtoken`, `helmet`, `cors`, `zod`
-- **AI Adapter**: Secure backend adapter supporting Gemini, Groq, and OpenRouter (with explicit deterministic fallback when no API key is configured)
+- **AI Provider**: Google Gemini API (backend-only REST adapter with transparent deterministic fallback when `GEMINI_API_KEY` is unset)
+- **Deployment Target**: Render Web Service (single persistent Docker container)
 - **Testing & QA**: Vitest, Supertest, ESLint, custom 50-client WebSocket load test script
 
 ---
@@ -39,30 +39,39 @@ A production-quality, full-stack real-time cricket match centre featuring a cont
 ## Prerequisites
 
 - Node.js `>= 20` and npm
-- MongoDB instance (Atlas or local) — *or* set `ALLOW_IN_MEMORY_DB=true` for zero-setup local testing
-- Optional: API key for Gemini, Groq, or OpenRouter to enable live LLM responses
+- MongoDB Atlas connection URI (required in production) — *or* set `ALLOW_IN_MEMORY_DB=true` for local development without Atlas
+- Optional: Google Gemini API key (`GEMINI_API_KEY`) to enable live LLM commentary, moderation, and Ask the Match responses
 
 ---
 
-## Installation & Local Development
+## Local Development vs. Production Configuration
+
+| Aspect | Local Development | Production (Render) |
+| --- | --- | --- |
+| `NODE_ENV` | `development` | `production` |
+| Database | MongoDB Atlas URI **or** `ALLOW_IN_MEMORY_DB=true` | **`MONGODB_URI` mandatory** (in-memory fallback is strictly forbidden) |
+| `JWT_SECRET` | Optional dev fallback | **Mandatory, ≥32 characters** |
+| `GEMINI_API_KEY` | Optional (deterministic fallback if unset) | Optional (deterministic fallback if unset) |
+| Frontend serving | Vite dev server (`:5173`) proxying `/api` & `/ws` to `:3001` | Built `dist/` served directly by Node.js Express server |
+
+---
+
+## Installation & Local Commands
 
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Create environment file
+# 2. Copy placeholder env template
 cp .env.example .env
-# Edit .env with your MONGODB_URI, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD, and optional AI key.
-# For quick local testing without MongoDB: set ALLOW_IN_MEMORY_DB=true
+# Edit .env (for quick local testing without Atlas, set ALLOW_IN_MEMORY_DB=true)
 
-# 3. Start backend dev server (port 3001, includes live demo simulator & /ws)
+# 3. Start backend dev server (http://localhost:3001, includes live demo simulator & /ws)
 npm run dev
 
-# 4. In a second terminal, start Vite frontend dev server (port 5173, proxies /api & /ws)
+# 4. In a second terminal, start Vite frontend dev server (http://localhost:5173)
 npm run dev:client
 ```
-
-Open `http://localhost:5173` in your browser.
 
 ### Production Build & Single-Service Run
 
@@ -71,50 +80,39 @@ npm run build
 npm start
 ```
 
-The single persistent Node.js server serves:
-- Built React SPA (`dist/`)
-- REST API (`/api/*`)
-- Native WebSocket feed (`/ws?matchId=<id>&since=<seq>`)
+The single persistent Node.js server binds `0.0.0.0:$PORT` and serves the compiled React SPA (`dist/`), REST API (`/api/*`), and native WebSocket feed (`/ws?matchId=<id>&since=<seq>`).
 
 ---
 
 ## Environment Variables
 
-See [`.env.example`](.env.example) for the complete list:
+See [`.env.example`](.env.example) (placeholders only) and [`SETUP_CHECKLIST.md`](SETUP_CHECKLIST.md):
 
-| Variable | Description | Default |
-| --- | --- | --- |
-| `NODE_ENV` | `development` \| `test` \| `production` | `development` |
-| `PORT` | HTTP/WebSocket server port | `3001` |
-| `CORS_ORIGIN` | Allowed origins (comma-separated in production) | `http://localhost:5173` |
-| `MONGODB_URI` | MongoDB connection string (required in production) | — |
-| `ALLOW_IN_MEMORY_DB` | Use in-memory MongoDB for local dev/demo | `false` |
-| `JWT_SECRET` | Secret signing key (≥32 chars required in production) | dev fallback |
-| `JWT_EXPIRES_IN` | JWT expiration | `7d` |
-| `ADMIN_EMAIL` | Admin account email bootstrapped on startup | — |
-| `ADMIN_PASSWORD` | Admin account password bootstrapped on startup (≥8 chars) | — |
-| `DEMO_SIMULATOR_ENABLED` | Run continuous `demo` match simulator | `true` |
-| `DEMO_BALL_INTERVAL_MS` | Delay between demo deliveries | `2500` |
-| `AI_PROVIDER` | `auto` \| `gemini` \| `groq` \| `openrouter` \| `none` | `auto` |
-| `AI_MODEL` | Optional model override | provider default |
-| `AI_TIMEOUT_MS` | Timeout per AI call (ms) | `8000` |
-| `AI_COMMENTARY_CONCURRENCY` | Max parallel commentary jobs | `2` |
-| `GEMINI_API_KEY` | Gemini API key (backend only) | — |
-| `GROQ_API_KEY` | Groq API key (backend only) | — |
-| `OPENROUTER_API_KEY` | OpenRouter API key (backend only) | — |
-| `REDIS_URL` | Optional Redis URL for multi-instance WS scaling | — |
+| Variable | Required in Prod | Default | Description |
+| --- | --- | --- | --- |
+| `NODE_ENV` | Yes | `development` | Set to `production` on Render |
+| `PORT` | Provided by Render | `3001` | HTTP & WebSocket server port |
+| `MONGODB_URI` | **Yes** | — | MongoDB Atlas SRV connection string |
+| `JWT_SECRET` | **Yes** | dev fallback | Random secret, ≥32 chars (`generateValue: true` in `render.yaml`) |
+| `ADMIN_NAME` | No | `Match Admin` | Display name for bootstrapped admin account |
+| `ADMIN_EMAIL` | For admin login | — | Email for bootstrapped admin account |
+| `ADMIN_PASSWORD` | For admin login | — | Password (≥8 chars) for bootstrapped admin account |
+| `GEMINI_API_KEY` | Optional | — | Google Gemini API key (backend only, never exposed to client) |
+| `GEMINI_MODEL` | Optional | `gemini-2.0-flash` | Gemini model override |
+| `CORS_ORIGIN` | Optional | `http://localhost:5173` | Allowed origins (comma-separated) |
+| `ALLOW_IN_MEMORY_DB` | Dev/test only | `false` | Ignored and forbidden when `NODE_ENV=production` |
+| `DEMO_SIMULATOR_ENABLED` | Optional | `true` | Runs continuous `demo` match simulator |
+| `DEMO_BALL_INTERVAL_MS` | Optional | `2500` | Delay between demo deliveries in ms |
 
 ### Admin Account Bootstrap
-Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` (or hosting environment variables). On startup, `bootstrapAdminAccount()` securely hashes the password (`bcryptjs` cost 12) and creates or updates the `admin` account. Public signup (`POST /api/auth/signup`) **always** creates a `fan` account.
+Set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` or Render Environment Variables. On startup, `bootstrapAdminAccount()` hashes the password with `bcryptjs` (cost 12) and idempotently creates or updates the `admin` account. Public signup (`POST /api/auth/signup`) **always** creates a `fan` account.
 
-### Test Account Creation
-No hardcoded credentials are shipped in source code. To create a test fan account:
-- Use the **Sign up** dialog in the UI, or:
-```bash
-curl -X POST http://localhost:3001/api/auth/signup \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Demo Fan","email":"fan@example.com","password":"Password123!"}'
-```
+---
+
+## MongoDB Atlas & Gemini Setup
+
+- **MongoDB Atlas**: Create a cluster and DB user, allow Render network access, and paste the SRV string into `MONGODB_URI` (replacing `<username>` and `<password>`).
+- **Google Gemini API**: Generate a key in Google AI Studio and set `GEMINI_API_KEY` on the backend only. Do **not** add any `VITE_` prefix. When `GEMINI_API_KEY` is absent, responses are transparently marked `source: "fallback"` and generated deterministically rather than pretending to be Gemini output.
 
 ---
 
@@ -142,79 +140,38 @@ curl -X POST http://localhost:3001/api/auth/signup \
 
 ---
 
-## Verification & Actual Test Results
-
-### Automated Tests & Checks
+## Verification & Fresh Test Results (Phase 2)
 
 ```bash
+npm run lint        # ESLint
 npm run typecheck   # Strict TS check (client + server)
-npm run lint        # ESLint (0 errors, 0 warnings)
 npm run build       # Production Vite + tsc server build
 npm test            # Vitest + Supertest + real Mongoose (in-memory MongoDB)
 ```
 
-Actual run results (recorded on this repository):
-- **`npm run typecheck`**: Passed (0 errors)
+Actual measured results after Phase 2 cleanup (Gemini-only, Redis removed, production DB guard hardened):
 - **`npm run lint`**: Passed (0 errors, 0 warnings)
-- **`npm run build`**: Passed (`dist/index.html` 1.16 kB, `dist/assets/index-*.js` 214.59 kB / 63.38 kB gzip, `dist/assets/index-*.css` 43.69 kB / 7.94 kB gzip, `dist-server/` compiled cleanly)
+- **`npm run typecheck`**: Passed (0 errors)
+- **`npm run build`**: Passed (`dist/index.html` 1.16 kB, `dist/assets/index-B75KsS9U.js` 214.59 kB / 63.38 kB gzip, `dist/assets/index-Da2diLZz.css` 43.69 kB / 7.94 kB gzip, `dist-server/` compiled cleanly)
 - **`npm test`**: **6/6 test files passed, 13/13 tests passed**
-  - `tests/auth.test.ts` (4 passed): health contract, signup hashing + role escalation block, login valid/invalid, admin-only simulate enforcement
-  - `tests/scoring_and_feed.test.ts` (3 passed): cricket over notation, legal-ball run rate, extras/wickets persistence & `since` filter, `demo` match listing
-  - `tests/websocket_replay.test.ts` (2 passed): strict replay ordering without gaps/duplicates, concurrent buffer-replay-live handoff
-  - `tests/predictions.test.ts` (1 passed): bucket validation, duplicate rejection, lock enforcement after over start, 10/3/0 scoring & leaderboard ranking
-  - `tests/chat_moderation.test.ts` (1 passed): chat persistence + WS broadcast, `HTTP 422` abusive content block, `HTTP 429` rate limit (>5/10s)
-  - `tests/ai_grounded.test.ts` (2 passed): non-blocking async commentary persistence, grounded Ask the Match + refusal of unsupported & prompt-injection queries
+- **Production DB guard check**: `NODE_ENV=production` with `ALLOW_IN_MEMORY_DB=true` and no `MONGODB_URI` exited with code `1` refusing to start without persistent MongoDB
+- **50-Client WebSocket Load Test** (`PORT=3098`, `ALLOW_IN_MEMORY_DB=true`, `DEMO_BALL_INTERVAL_MS=1000`, `CLIENTS=50`, `OBSERVE_MS=9000`):
+  - Connected clients: **50 / 50**
+  - Highest seq observed: **9** (`min: 9`, `max: 9` balls per client — 450 deliveries)
+  - Total duplicates: **0** | Missing deliveries: **0** | Out-of-order events: **0**
+  - Delivery latency: **min 6 ms, avg 12 ms, p95 22 ms, max 38 ms** (well under 1 second)
+  - Reconnect replay check (`since=6`): **`[7, 8, 9]`** — strictly ascending, zero duplicates
 
-### 50-Client WebSocket Load Test
-
-Reproduce against a running server:
-```bash
-WS_URL=ws://127.0.0.1:3001/ws MATCH_ID=demo CLIENTS=50 OBSERVE_MS=10000 node scripts/loadtest-ws.mjs
-```
-
-Actual measured run (`PORT=3099`, `ALLOW_IN_MEMORY_DB=true`, `DEMO_BALL_INTERVAL_MS=1000`, `CLIENTS=50`, `OBSERVE_MS=9000`):
-- **Connected clients**: `50 / 50`
-- **Highest seq observed**: `10`
-- **Balls received per client**: min `10` / max `10` (`500` total deliveries)
-- **Total duplicates**: `0`
-- **Missing deliveries**: `0`
-- **Out-of-order events**: `0`
-- **Delivery latency**: min `8 ms`, avg `74 ms`, p95 `598 ms`, max `689 ms` (all under 1 second)
-- **Reconnect replay check (`since=7`)**: received `[8, 9, 10]` — strictly ascending, zero duplicates
-
-> Note: A 100,000-user load test was **not** executed. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the horizontal scaling design to support 100,000 concurrent fans.
+> Note: A 100,000-user load test was **not** performed. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for future scaling considerations.
 
 ---
 
-## AI Provider Configuration & Usage Log
+## Render Deployment Instructions
 
-### Live LLM Setup
-To enable live LLM responses, configure any **one** of these keys in `.env` / hosting dashboard (backend only — never exposed to Vite/browser bundles):
-- `GEMINI_API_KEY` (default model: `gemini-2.0-flash`)
-- `GROQ_API_KEY` (default model: `llama-3.1-8b-instant`)
-- `OPENROUTER_API_KEY` (default model: `meta-llama/llama-3.1-8b-instruct:free`)
+1. Push the repository to GitHub (`https://github.com/Mohd-Abd-Khan/krikbuzz-live`).
+2. In Render, create a new **Blueprint** (reads [`render.yaml`](render.yaml)) or a **Docker Web Service** using [`Dockerfile`](Dockerfile).
+3. Configure the secret environment variables in Render Dashboard (`sync: false` in `render.yaml`): `MONGODB_URI`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and optional `GEMINI_API_KEY`. (`JWT_SECRET` is auto-generated by Render.)
+4. Deploy and verify `GET /api/health` returns `{ "status": "ok" }`.
 
-When no API key is configured, the backend explicitly uses deterministic fallbacks (`source: "fallback"`) so all features remain functional and honest without pretending fallback responses are LLM-generated.
-
-### AI Usage Log
-| Feature | Provider Adapter | Fallback Behavior | Guardrails |
-| --- | --- | --- | --- |
-| Ball-by-ball commentary | `server/src/services/ai/commentary.ts` | Deterministic single-line cricket template (`template-v1`) | Bounded async queue, 5s timeout, delivery-only JSON input |
-| Chat moderation | `server/src/services/ai/moderation.ts` | Regex abuse/slur/threat filter | Deterministic check runs first; returns `HTTP 422` on block; 4s timeout |
-| Ask the Match | `server/src/services/ai/askMatch.ts` | Evidence-backed deterministic lookup (`evidence-lookup-v1`) | Out-of-scope & prompt-injection gate, numeric fact verification |
-| Innings highlights | `server/src/routes/matches.ts` | Top batter/bowler/score deterministic highlights | Grounded JSON stats input |
-
----
-
-## Deployment
-
-This app requires a **persistent Node.js host** that supports long-lived WebSocket connections (do **not** deploy `/ws` to serverless-only functions).
-
-Included deployment manifests:
-- [`Dockerfile`](Dockerfile) — Multi-stage Alpine production image with `/api/health` healthcheck
-- [`render.yaml`](render.yaml) — Render Web Service blueprint (persistent Docker service)
-- [`railway.json`](railway.json) — Railway Docker deployment config
-
-Required hosting environment variables: `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DEMO_SIMULATOR_ENABLED=true`, `DEMO_BALL_INTERVAL_MS=2500`, and optionally `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `REDIS_URL`.
-
-> **Deployment status**: This workspace does not have hosting platform credentials or a MongoDB Atlas URI configured, so no live production URL has been deployed or claimed. See [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`WALKTHROUGH.md`](WALKTHROUGH.md) for architecture and code walkthrough notes.
+> **Availability Note**: Render **Free** web services sleep after inactivity and interrupt continuous WebSocket streams. For uninterrupted 24/7 availability of the live `demo` match, use a persistent paid tier such as Render **Starter** (configured in `render.yaml`).
+> **Current Deployment Status**: Not deployed yet — awaiting production credentials (`MONGODB_URI`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, optional `GEMINI_API_KEY`) and Render service connection. See [`SETUP_CHECKLIST.md`](SETUP_CHECKLIST.md).

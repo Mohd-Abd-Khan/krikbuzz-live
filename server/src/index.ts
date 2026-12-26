@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
-import { connectDatabase, disconnectDatabase } from './db/connection.js';
+import { connectDatabase, disconnectDatabase, isUsingInMemoryDb } from './db/connection.js';
 import { bootstrapAdminAccount } from './services/adminBootstrap.js';
 import { resolveAiProvider } from './services/ai/provider.js';
 import { ensureDemoMatchExists } from './services/ballEngine.js';
@@ -20,15 +20,16 @@ async function bootstrap(): Promise<void> {
   wsHub.attach(server);
 
   await new Promise<void>((resolve) => {
-    server.listen(env.PORT, () => resolve());
+    server.listen(env.PORT, '0.0.0.0', () => resolve());
   });
 
   const ai = resolveAiProvider();
   logger.info('Krikbuzz Live server started', {
     port: env.PORT,
+    host: '0.0.0.0',
     nodeEnv: env.NODE_ENV,
-    aiProvider: ai.provider,
-    aiModel: ai.model || 'none',
+    dbMode: isUsingInMemoryDb() ? 'in-memory (dev/test only)' : 'mongodb',
+    aiMode: ai.provider === 'gemini' ? `gemini (${ai.model})` : 'deterministic fallback (GEMINI_API_KEY unset)',
     wsPath: '/ws',
   });
 

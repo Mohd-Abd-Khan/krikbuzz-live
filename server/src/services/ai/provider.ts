@@ -1,7 +1,7 @@
 import { env } from '../../config/env.js';
 import { logger } from '../../utils/logger.js';
 
-export type ResolvedAiProvider = 'gemini' | 'groq' | 'openrouter' | 'none';
+export type ResolvedAiProvider = 'gemini' | 'none';
 
 export interface ActiveProviderConfig {
   provider: ResolvedAiProvider;
@@ -16,57 +16,20 @@ export interface LlmResponse {
 }
 
 export function resolveAiProvider(): ActiveProviderConfig {
-  const mode = env.AI_PROVIDER;
-
-  if (mode === 'none') {
+  const apiKey = env.GEMINI_API_KEY?.trim() ?? '';
+  if (!apiKey) {
     return { provider: 'none', apiKey: '', model: '' };
   }
 
-  const pickGemini = (): ActiveProviderConfig | null =>
-    env.GEMINI_API_KEY?.trim()
-      ? {
-          provider: 'gemini',
-          apiKey: env.GEMINI_API_KEY.trim(),
-          model: env.AI_MODEL?.trim() || 'gemini-2.0-flash',
-        }
-      : null;
-
-  const pickGroq = (): ActiveProviderConfig | null =>
-    env.GROQ_API_KEY?.trim()
-      ? {
-          provider: 'groq',
-          apiKey: env.GROQ_API_KEY.trim(),
-          model: env.AI_MODEL?.trim() || 'llama-3.1-8b-instant',
-        }
-      : null;
-
-  const pickOpenRouter = (): ActiveProviderConfig | null =>
-    env.OPENROUTER_API_KEY?.trim()
-      ? {
-          provider: 'openrouter',
-          apiKey: env.OPENROUTER_API_KEY.trim(),
-          model: env.AI_MODEL?.trim() || 'meta-llama/llama-3.1-8b-instruct:free',
-        }
-      : null;
-
-  if (mode === 'gemini') return pickGemini() ?? { provider: 'none', apiKey: '', model: '' };
-  if (mode === 'groq') return pickGroq() ?? { provider: 'none', apiKey: '', model: '' };
-  if (mode === 'openrouter') return pickOpenRouter() ?? { provider: 'none', apiKey: '', model: '' };
-
-  // auto mode: first provider with a configured API key
-  return (
-    pickGemini() ??
-    pickGroq() ??
-    pickOpenRouter() ?? {
-      provider: 'none',
-      apiKey: '',
-      model: '',
-    }
-  );
+  return {
+    provider: 'gemini',
+    apiKey,
+    model: env.GEMINI_MODEL || 'gemini-2.0-flash',
+  };
 }
 
 export function isLiveAiConfigured(): boolean {
-  return resolveAiProvider().provider !== 'none';
+  return resolveAiProvider().provider === 'gemini';
 }
 
 export async function generateWithAi(params: {
@@ -86,85 +49,43 @@ export async function generateWithAi(params: {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    if (config.provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: params.systemPrompt }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: params.userPrompt }],
-            },
-          ],
-          generationConfig: {
-            maxOutputTokens: params.maxTokens ?? 180,
-            temperature: params.temperature ?? 0.2,
-          },
-        }),
-      });
-
-      if (!response.ok) {
-        logger.warn('Gemini API error', { status: response.status });
-        return null;
-      }
-
-      const data = (await response.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!text) return null;
-      return { text, provider: config.provider, model: config.model };
-    }
-
-    // Groq and OpenRouter share the OpenAI-compatible Chat Completions schema
-    const endpoint =
-      config.provider === 'groq'
-        ? 'https://api.groq.com/openai/v1/chat/completions'
-        : 'https://openrouter.ai/api/v1/chat/completions';
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
-    };
-    if (config.provider === 'openrouter') {
-      headers['X-Title'] = 'Krikbuzz Live';
-    }
-
-    const response = await fetch(endpoint, {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+    const response = await fetch(url, {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        model: config.model,
-        messages: [
-          { role: 'system', content: params.systemPrompt },
-          { role: 'user', content: params.userPrompt },
+        systemInstruction: {
+          parts: [{ text: params.systemPrompt }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: params.userPrompt }],
+          },
         ],
-        max_tokens: params.maxTokens ?? 180,
-        temperature: params.temperature ?? 0.2,
+        generationConfig: {
+          maxOutputTokens: params.maxTokens ?? 180,
+          temperature: params.temperature ?? 0.2,
+        },
       }),
     });
 
     if (!response.ok) {
-      logger.warn(`${config.provider} API error`, { status: response.status });
+      logger.warn('Gemini API returned non-OK status; falling back to deterministic mode', {
+        status: response.status,
+      });
       return null;
     }
 
     const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
-    const text = data.choices?.[0]?.message?.content?.trim();
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (!text) return null;
-    return { text, provider: config.provider, model: config.model };
+    return { text, provider: 'gemini', model: config.model };
   } catch (err) {
-    logger.warn('AI provider call failed or timed out', {
-      provider: config.provider,
+    logger.warn('Gemini API call failed or timed out; falling back to deterministic mode', {
       error: err instanceof Error ? err.message : String(err),
     });
     return null;

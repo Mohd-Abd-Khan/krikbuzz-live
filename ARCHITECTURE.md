@@ -9,22 +9,21 @@ flowchart LR
     API["Express REST API (/api/*)"]
     Static["Static SPA Assets (/dist)"]
 
-    subgraph NodeServer["Single Persistent Node.js Service"]
+    subgraph NodeServer["Single Persistent Node.js Service (Render Web Service)"]
         App["Express App + Helmet + CORS + Zod"]
         Auth["JWT + bcrypt Auth / RBAC"]
         Sim["Demo Match Simulator\n(matchId='demo', 2.5s interval)"]
         Engine["Ball Engine + Atomic Counter\n(persist-before-broadcast)"]
         Scoring["Authoritative Scoring Engine"]
         Pred["Prediction Locker & Scorer\n(10 / 3 / 0 points)"]
-        Mod["Chat Rate Limiter (5/10s)\n& AI Moderation"]
+        Mod["Chat Rate Limiter (5/10s)\n& Moderation"]
         Hub["Race-Safe WebSocket Hub\n(Buffer -> Replay -> Drain -> Live)"]
         AIQueue["Non-Blocking Commentary Queue\n(Bounded Concurrency)"]
         Ask["Grounded Ask the Match\n(Evidence JSON + Guardrails)"]
-        Redis["Optional Redis Pub/Sub Bridge"]
     end
 
-    DB[("MongoDB\n(Mongoose Models + Unique Indexes)")]
-    LLM["AI Provider Adapter\n(Gemini / Groq / OpenRouter / Fallback)"]
+    DB[("MongoDB Atlas\n(Mongoose Models + Unique Indexes)")]
+    Gemini["Google Gemini API\n(Backend-only, with deterministic fallback)"]
 
     Browser -->|HTTP REST| API
     Browser -->|WebSocket| WS
@@ -43,19 +42,18 @@ flowchart LR
     Engine --> Pred
     Engine --> AIQueue
 
-    AIQueue --> LLM
+    AIQueue --> Gemini
     AIQueue --> DB
     AIQueue --> Hub
 
-    Mod --> LLM
+    Mod --> Gemini
     Mod --> DB
     Mod --> Hub
 
     Ask --> DB
     Ask --> Scoring
-    Ask --> LLM
+    Ask --> Gemini
 
-    Hub <--> Redis
     WS <--> Hub
 ```
 
@@ -63,16 +61,17 @@ flowchart LR
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Express App Factory | `server/src/app.ts` | Security headers, CORS, JSON parsing, API mounting, production static SPA serving |
-| Entrypoint | `server/src/index.ts` | Connects MongoDB, bootstraps admin account, ensures `demo` match, attaches WS hub, starts simulator, graceful shutdown |
+| Express App Factory | `server/src/app.ts` | Security headers, CORS, JSON parsing, API mounting, production static SPA serving (`dist/`) |
+| Entrypoint | `server/src/index.ts` | Connects MongoDB, bootstraps admin account, ensures `demo` match, binds `0.0.0.0:$PORT`, attaches WS hub, starts simulator, graceful shutdown |
+| Environment Config | `server/src/config/env.ts` | Zod-validated env config; strictly requires `MONGODB_URI` and strong `JWT_SECRET` in production; forbids in-memory DB in production |
 | Scoring Engine | `server/src/services/scoring.ts` | Pure, single source of truth deriving totals, wickets, legal balls, cricket overs notation (`10.3`), run rate, batter/bowler stats from persisted deliveries |
 | Ball Engine | `server/src/services/ballEngine.ts` | Per-match mutex, atomic sequence counter, persists ball before broadcasting, handles innings transitions and demo cycle rollovers |
 | Demo Simulator | `server/src/services/simulator.ts` | Idempotent continuous loop generating realistic deliveries every ~2.5s for `matchId='demo'` |
-| WebSocket Hub | `server/src/services/wsHub.ts` | Exact `/ws` endpoint, match rooms, race-safe buffer-replay-drain protocol, ping/pong heartbeat, backpressure termination |
+| WebSocket Hub | `server/src/services/wsHub.ts` | Exact `/ws` endpoint, match rooms, race-safe buffer-replay-drain protocol, ping/pong heartbeat, 1 MB backpressure guard |
 | Predictions | `server/src/services/predictions.ts` | Bucket validation (`0-5`, `6-10`, `11+`), lock enforcement once over starts, duplicate rejection, 10/3/0 scoring, leaderboard aggregation |
-| AI Provider | `server/src/services/ai/provider.ts` | Timeout-protected adapter for Gemini, Groq, OpenRouter; transparent fallback reporting |
+| Gemini AI Adapter | `server/src/services/ai/provider.ts` | Timeout-protected Google Gemini REST adapter (`GEMINI_API_KEY`, `GEMINI_MODEL`); transparent fallback when unset or unavailable |
 | AI Commentary | `server/src/services/ai/commentary.ts` | Bounded-concurrency async queue; never blocks live ball broadcast |
-| Chat Moderation | `server/src/services/ai/moderation.ts` | Deterministic safety checks + optional LLM moderation; returns HTTP 422 on blocked content |
+| Chat Moderation | `server/src/services/ai/moderation.ts` | Deterministic safety checks + Gemini moderation; returns HTTP `422` on blocked content |
 | Ask the Match | `server/src/services/ai/askMatch.ts` | Evidence-only grounded Q&A with prompt-injection guards and numeric hallucination checks |
 
 ## 3. Database Schema & Indexing
@@ -108,7 +107,7 @@ flowchart LR
 5. `scoring.ts` recomputes authoritative scoreboard from persisted cycle deliveries.
 6. `wsHub.broadcast` immediately sends `{ type: "ball", seq, ... }` to all connected fans.
 7. If the over completed, `scoreCompletedOver` runs asynchronously and broadcasts `{ type: "leaderboard", ... }`.
-8. `commentaryQueue.enqueue(ball)` schedules one-line AI commentary asynchronously with bounded concurrency and timeout, persisting and broadcasting `{ type: "commentary", seq, text }` separately.
+8. `commentaryQueue.enqueue(ball)` schedules one-line Gemini commentary asynchronously with bounded concurrency and timeout, persisting and broadcasting `{ type: "commentary", seq, text }` separately.
 
 ## 6. Prediction Scoring Flow
 
@@ -127,21 +126,21 @@ flowchart LR
 - `requireAuth` re-reads the user document from MongoDB so revoked accounts cannot keep using stale JWTs.
 - All request bodies validated via Zod.
 - Chat enforces sliding-window rate limit (5 messages / 10s per user) and server-side moderation returning HTTP `422`.
-- All API keys, DB URIs, and JWT secrets live strictly on the backend.
+- All secrets (`MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `GEMINI_API_KEY`) stay strictly on the backend.
+- Production mode (`NODE_ENV=production`) refuses to start without a real `MONGODB_URI` and a `JWT_SECRET` of at least 32 characters.
 
-## 8. Scaling to 100,000 Concurrent Fans
+## 8. Future Scaling Considerations (100,000 Concurrent Fans)
 
-This repository runs reliably as a single persistent Node.js instance and includes an optional Redis Pub/Sub bridge (`REDIS_URL`). Scaling to **100,000 concurrent fans** would extend this architecture as follows:
+The deployed application runs as a single persistent Node.js Web Service on Render with no required external broker. To scale beyond a single instance toward **100,000 concurrent fans**, a future evolution would:
 
-1. **Horizontal WebSocket Gateways**: Run 10–20 stateless Node.js gateway pods behind an L4/L7 load balancer supporting WebSockets (5,000–10,000 idle/active sockets per pod with tuned OS file descriptors and keep-alive limits).
-2. **Event Fan-Out Bus**: Decouple the single simulator/ingestion worker from WS gateways using Redis Pub/Sub (already integrated via `redisPubSub.ts`) or Kafka/NATS so every delivery is published once and fanned out across all pods.
-3. **Edge Serialization**: Serialize the JSON payload once per broadcast cycle (already done in `broadcastLocal`) and disable `perMessageDeflate` to avoid per-client zlib CPU spikes.
-4. **Replay Offload**: Serve historical catch-up (`since=:seq`) from a Redis sorted set (`ZRANGEBYSCORE`) for hot recent deliveries (last 300 balls) with MongoDB as the durable backing store, preventing reconnect storms ("thundering herd") from overwhelming MongoDB.
-5. **Backpressure & Shedding**: Enforce per-socket `bufferedAmount` limits (implemented at 1 MB) and coalesce rapid scoreboard snapshots for slow mobile networks.
-6. **AI Isolation**: Move AI commentary and moderation jobs to a dedicated worker pool consuming a durable queue so LLM latency spikes never affect gateway event loops.
+1. **Horizontal WebSocket Gateways**: Run multiple stateless Node.js gateway instances behind an L4/L7 load balancer supporting WebSockets (5,000–10,000 connections per instance).
+2. **Event Fan-Out Bus**: Introduce a pub/sub broker (e.g., Redis Pub/Sub or NATS) so the single simulator/ingestion worker publishes once and every gateway fans out to its local sockets.
+3. **Edge Serialization**: JSON is already serialized once per broadcast and `perMessageDeflate` is disabled to avoid per-client zlib CPU spikes.
+4. **Replay Offload**: Cache recent hot deliveries (`since=:seq`) in a bounded in-memory ring buffer or external cache to absorb reconnect storms without overwhelming MongoDB.
+5. **Backpressure & AI Isolation**: Keep per-socket `bufferedAmount` limits (implemented at 1 MB) and move Gemini commentary/moderation jobs to dedicated background workers.
 
 ## 9. Architectural Trade-Offs
 
-- **Single service (REST + WS + Static SPA)**: Minimizes deployment complexity and avoids cross-origin cookie/CORS issues while keeping real-time WebSockets on a persistent host.
-- **Deriving scoreboard from persisted balls**: Slightly more CPU per ball for long innings (mitigated cleanly for 20-over T20 = ~120 balls), in exchange for **zero score drift** and exact mathematical consistency on every replay and reconnect.
-- **Deterministic fallback for AI**: Ensures the app stays 100% functional without leaking keys or crashing when no LLM key is provided, while explicitly flagging `source: 'fallback'` so it never impersonates a live LLM.
+- **Single Render Web Service (REST + WS + Static SPA)**: Simplest, lowest-cost persistent architecture for WebSockets without cross-origin CORS/cookie friction.
+- **Deriving scoreboard from persisted balls**: Slightly more CPU per ball for long innings (negligible for 20-over T20 = ~120 balls), guaranteeing **zero score drift** on replay and reconnect.
+- **Gemini-only AI adapter with deterministic fallback**: Removes unnecessary multi-provider complexity while keeping all features working transparently (`source: "fallback"`) when `GEMINI_API_KEY` is absent.

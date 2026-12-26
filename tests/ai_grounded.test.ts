@@ -40,8 +40,8 @@ describe('Grounded AI Commentary & Ask the Match', () => {
     expect(line).toContain(outcome.ball.bowler);
     expect(line).toContain('SIX');
 
-    // Wait briefly for async commentary persistence
-    await new Promise((r) => setTimeout(r, 200));
+    // Wait for async commentary queue to finish persisting
+    await commentaryQueue.flushIdle();
     const commRes = await request(ctx.app).get('/api/matches/demo/commentary');
     expect(commRes.status).toBe(200);
     expect(commRes.body.commentary.length).toBeGreaterThanOrEqual(1);
@@ -124,7 +124,7 @@ describe('Grounded AI Commentary & Ask the Match', () => {
       expect(result.text).toContain('Aarav Sharma');
     } finally {
       fetchMock.mockRestore();
-      delete process.env.GEMINI_API_KEY;
+      process.env.GEMINI_API_KEY = '';
     }
   });
 

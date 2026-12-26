@@ -62,10 +62,14 @@ export async function generateWithAiDetailed(params: {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+    // Pass API key via x-goog-api-key header rather than query string to avoid leaking in URL/proxy logs
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`;
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.apiKey,
+      },
       signal: controller.signal,
       body: JSON.stringify({
         systemInstruction: {

@@ -42,8 +42,15 @@ describe('Fan Chat, Rate Limit & Moderation', () => {
         .send({ text: 'You are a fucking idiot, fuck you!' });
       expect(blocked.status).toBe(422);
 
-      // Send 4 more valid messages (total 5 counted within 10s window — blocked msg also hit rate limiter)
-      for (let i = 1; i <= 4; i++) {
+      // Subtle self-harm encouragement MUST also be blocked by deterministic fallback
+      const selfHarm = await request(ctx.app)
+        .post('/api/matches/demo/chat')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ text: 'Go throw yourself off a bridge you pathetic loser' });
+      expect(selfHarm.status).toBe(422);
+
+      // Send 3 more valid messages (total 5 counted within 10s window — blocked msgs also hit rate limiter)
+      for (let i = 1; i <= 3; i++) {
         const res = await request(ctx.app)
           .post('/api/matches/demo/chat')
           .set('Authorization', `Bearer ${token}`)
@@ -61,11 +68,11 @@ describe('Fan Chat, Rate Limit & Moderation', () => {
       // Verify history persisted only accepted messages
       const history = await request(ctx.app).get('/api/matches/demo/chat');
       expect(history.status).toBe(200);
-      expect(history.body.messages).toHaveLength(4);
+      expect(history.body.messages).toHaveLength(3);
 
       await new Promise((r) => setTimeout(r, 150));
       expect(receivedChat).toContain('Great shot #1!');
-      expect(receivedChat).toHaveLength(4);
+      expect(receivedChat).toHaveLength(3);
     } finally {
       ws.close();
     }

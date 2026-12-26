@@ -9,9 +9,9 @@ export interface ModerationResult {
 
 // Deterministic fallback rules covering hate speech, threats, harassment, and severe profanity
 const BLOCKED_PATTERNS: RegExp[] = [
-  /\b(kill yourself|kys|i will kill you|die bitch|murder you)\b/i,
+  /\b(kill yourself|kys|i will kill you|die bitch|murder you|hurt yourself|end your life|throw yourself off|jump off a)\b/i,
   /\b(nigger|nigga|faggot|retard|chink|spic|kike)\b/i,
-  /\b(fuck you|fucker|motherfucker|asshole|cunt|whore|slut|bastard|bitch)\b/i,
+  /\b(fuck you|fucker|motherfucker|asshole|cunt|whore|slut|bastard|bitch|pathetic loser|worthless piece of)\b/i,
   /\b(fix(?:ed)?\s+match.*scam|send\s+money\s+now|crypto\s+giveaway|free\s+bitcoins)\b/i,
   /\b(terrorist|bomb\s+the\s+stadium|shoot\s+up)\b/i,
 ];

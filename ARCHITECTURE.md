@@ -23,7 +23,7 @@ flowchart LR
     end
 
     DB[("MongoDB Atlas\n(Mongoose Models + Unique Indexes)")]
-    Gemini["Google Gemini API\n(Backend-only, with deterministic fallback)"]
+    Groq["GroqCloud API\n(Backend-only, free-tier throttled + fallback)"]
 
     Browser -->|HTTP REST| API
     Browser -->|WebSocket| WS
@@ -42,17 +42,17 @@ flowchart LR
     Engine --> Pred
     Engine --> AIQueue
 
-    AIQueue --> Gemini
+    AIQueue --> Groq
     AIQueue --> DB
     AIQueue --> Hub
 
-    Mod --> Gemini
+    Mod --> Groq
     Mod --> DB
     Mod --> Hub
 
     Ask --> DB
     Ask --> Scoring
-    Ask --> Gemini
+    Ask --> Groq
 
     WS <--> Hub
 ```
@@ -69,9 +69,9 @@ flowchart LR
 | Demo Simulator | `server/src/services/simulator.ts` | Idempotent continuous loop generating realistic deliveries every ~2.5s for `matchId='demo'` |
 | WebSocket Hub | `server/src/services/wsHub.ts` | Exact `/ws` endpoint, match rooms, race-safe buffer-replay-drain protocol, ping/pong heartbeat, 1 MB backpressure guard |
 | Predictions | `server/src/services/predictions.ts` | Bucket validation (`0-5`, `6-10`, `11+`), lock enforcement once over starts, duplicate rejection, 10/3/0 scoring, leaderboard aggregation |
-| Gemini AI Adapter | `server/src/services/ai/provider.ts` | Timeout-protected Google Gemini REST adapter (`GEMINI_API_KEY`, `GEMINI_MODEL`); transparent fallback when unset or unavailable |
+| GroqCloud AI Adapter | `server/src/services/ai/provider.ts` | Timeout-protected GroqCloud OpenAI-compatible REST adapter (`GROQ_API_KEY`, `GROQ_MODEL`, RPM throttle, 429 cooldown + jitter backoff) |
 | AI Commentary | `server/src/services/ai/commentary.ts` | Bounded-concurrency async queue; never blocks live ball broadcast |
-| Chat Moderation | `server/src/services/ai/moderation.ts` | Deterministic safety checks + Gemini moderation; returns HTTP `422` on blocked content |
+| Chat Moderation | `server/src/services/ai/moderation.ts` | Deterministic safety checks (primary) + GroqCloud moderation (secondary); returns HTTP `422` on blocked content |
 | Ask the Match | `server/src/services/ai/askMatch.ts` | Evidence-only grounded Q&A with prompt-injection guards and numeric hallucination checks |
 
 ## 3. Database Schema & Indexing
@@ -109,7 +109,7 @@ flowchart LR
 5. `scoring.ts` recomputes authoritative scoreboard from persisted cycle deliveries.
 6. `wsHub.broadcast` immediately sends `{ type: "ball", seq, ... }` to all connected fans.
 7. If the over completed, `scoreCompletedOver` runs asynchronously and broadcasts `{ type: "leaderboard", ... }`.
-8. `commentaryQueue.enqueue(ball)` schedules one-line Gemini commentary asynchronously with bounded concurrency and timeout, persisting and broadcasting `{ type: "commentary", seq, text }` separately.
+8. `commentaryQueue.enqueue(ball)` schedules one-line commentary asynchronously — calling GroqCloud only for wickets & boundaries to conserve free-tier quota — with bounded concurrency and timeout, persisting and broadcasting `{ type: "commentary", seq, text }` separately.
 
 ## 6. Prediction Scoring Flow
 
@@ -128,7 +128,7 @@ flowchart LR
 - `requireAuth` re-reads the user document from MongoDB so revoked accounts cannot keep using stale JWTs.
 - All request bodies validated via Zod.
 - Chat enforces sliding-window rate limit (5 messages / 10s per user) and server-side moderation returning HTTP `422`.
-- All secrets (`MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `GEMINI_API_KEY`) stay strictly on the backend.
+- All secrets (`MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `GROQ_API_KEY`) stay strictly on the backend.
 - Production mode (`NODE_ENV=production`) refuses to start without a real `MONGODB_URI` and a `JWT_SECRET` of at least 32 characters.
 
 ## 8. Future Scaling Considerations (100,000 Concurrent Fans)
@@ -139,10 +139,10 @@ The deployed application runs as a single persistent Node.js Web Service on Rend
 2. **Event Fan-Out Bus**: Introduce a pub/sub broker (e.g., Redis Pub/Sub or NATS) so the single simulator/ingestion worker publishes once and every gateway fans out to its local sockets.
 3. **Edge Serialization**: JSON is already serialized once per broadcast and `perMessageDeflate` is disabled to avoid per-client zlib CPU spikes.
 4. **Replay Offload**: Cache recent hot deliveries (`since=:seq`) in a bounded in-memory ring buffer or external cache to absorb reconnect storms without overwhelming MongoDB.
-5. **Backpressure & AI Isolation**: Keep per-socket `bufferedAmount` limits (implemented at 1 MB) and move Gemini commentary/moderation jobs to dedicated background workers.
+5. **Backpressure & AI Isolation**: Keep per-socket `bufferedAmount` limits (implemented at 1 MB) and move GroqCloud commentary/moderation jobs to dedicated background workers.
 
 ## 9. Architectural Trade-Offs
 
 - **Single Render Web Service (REST + WS + Static SPA)**: Simplest, lowest-cost persistent architecture for WebSockets without cross-origin CORS/cookie friction.
 - **Deriving scoreboard from persisted balls**: Slightly more CPU per ball for long innings (negligible for 20-over T20 = ~120 balls), guaranteeing **zero score drift** on replay and reconnect.
-- **Gemini-only AI adapter with deterministic fallback**: Removes unnecessary multi-provider complexity while keeping all features working transparently (`source: "fallback"`) when `GEMINI_API_KEY` is absent.
+- **GroqCloud-only AI adapter with free-tier optimization & deterministic fallback**: Reserves Groq calls for key moments (wickets, boundaries, innings summaries, Ask AI, secondary moderation), enforces local RPM throttling + `429` cooldown, and falls back transparently (`source: "fallback"`) when `GROQ_API_KEY` is absent.

@@ -110,7 +110,7 @@ export async function generateAndPersistInningsSummary(params: {
       'Respond ONLY with a valid JSON array of exactly 3 strings.',
     ].join(' '),
     userPrompt: JSON.stringify(evidence),
-    maxTokens: 160,
+    maxTokens: 300,
     temperature: 0.2,
   });
 
@@ -158,7 +158,7 @@ export async function generateAndPersistInningsSummary(params: {
         modelName,
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).lean();
 
   logger.info('Persisted innings summary', {

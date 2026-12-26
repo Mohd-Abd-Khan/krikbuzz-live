@@ -20,10 +20,12 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
-      - key: GEMINI_API_KEY
+      - key: GROQ_API_KEY
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-3.5-flash-lite
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: AI_MAX_REQUESTS_PER_MINUTE
+        value: "8"
       - key: DEMO_SIMULATOR_ENABLED
         value: "true"
       - key: DEMO_BALL_INTERVAL_MS

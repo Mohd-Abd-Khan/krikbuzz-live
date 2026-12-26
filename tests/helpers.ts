@@ -28,8 +28,8 @@ let mongo: MongoMemoryServer | null = null;
 export async function startTestServer(): Promise<TestContext> {
   process.env.NODE_ENV = 'test';
   process.env.DEMO_SIMULATOR_ENABLED = 'false';
-  // Explicitly blank so unit tests never make live network calls to Gemini from local .env
-  process.env.GEMINI_API_KEY = '';
+  // Explicitly blank so unit tests never make live network calls to Groq from local .env
+  process.env.GROQ_API_KEY = '';
 
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());

@@ -30,7 +30,7 @@ async function bootstrap(): Promise<void> {
     host: '0.0.0.0',
     nodeEnv: env.NODE_ENV,
     dbMode: isUsingInMemoryDb() ? 'in-memory (dev/test only)' : 'mongodb',
-    aiMode: ai.provider === 'gemini' ? `gemini (${ai.model})` : 'deterministic fallback (GEMINI_API_KEY unset)',
+    aiMode: ai.provider === 'groq' ? `groq (${ai.model})` : 'deterministic fallback (GROQ_API_KEY unset)',
     wsPath: '/ws',
   });
 

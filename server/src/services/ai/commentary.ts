@@ -13,16 +13,17 @@ export interface GeneratedCommentary {
   model: string;
 }
 
-const MAX_RETRIES = 2;
-const BASE_RETRY_DELAY_MS = 250;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Free-tier optimization: reserve GroqCloud API calls strictly for key match moments
+ * (wickets and boundaries). Ordinary deliveries use instant deterministic commentary.
+ */
+export function isImportantDelivery(ball: BallLike): boolean {
+  return ball.isWicket || ball.batterRuns === 4 || ball.batterRuns === 6;
 }
 
 /**
  * Deterministic one-line commentary grounded strictly in the delivery payload.
- * Used when GEMINI_API_KEY is unset or after retries are exhausted on transient failures.
+ * Used for ordinary deliveries, when GROQ_API_KEY is unset, or when Groq is unavailable.
  */
 export function buildFallbackCommentary(ball: BallLike): string {
   const overLabel = `${ball.over - 1}.${ball.ball}`;
@@ -77,60 +78,52 @@ export function buildFallbackCommentary(ball: BallLike): string {
 
 export async function generateBallCommentary(
   ball: BallLike,
-  options?: { maxRetries?: number; retryDelayMs?: number },
+  options?: { maxRetries?: number; retryDelayMs?: number; forceAi?: boolean },
 ): Promise<GeneratedCommentary> {
-  const systemPrompt = [
-    'You are a concise cricket ball-by-ball commentator.',
-    'Generate EXACTLY ONE short sentence (max 22 words) describing ONLY the delivery provided.',
-    'Use ONLY the factual fields provided. Never invent records, weather, historical stats, match totals, or player achievements.',
-    'Do not use markdown or quotes.',
-  ].join(' ');
+  // Conserve Groq free-tier quota: skip LLM calls for routine deliveries
+  if (!options?.forceAi && !isImportantDelivery(ball)) {
+    return {
+      text: buildFallbackCommentary(ball),
+      source: 'fallback',
+      provider: 'deterministic',
+      model: 'template-v1',
+    };
+  }
+
+  const systemPrompt =
+    'Cricket commentator: write 1 crisp sentence (max 20 words) using ONLY the delivery JSON. Never invent stats or history.';
 
   const factObject = {
-    innings: ball.innings,
-    over: ball.over,
-    ball: ball.ball,
-    batter: ball.batter,
-    bowler: ball.bowler,
-    batterRuns: ball.batterRuns,
-    extras: ball.extras,
-    extraType: ball.extraType,
-    totalRuns: ball.totalRuns,
-    isLegal: ball.isLegal,
-    isWicket: ball.isWicket,
-    wicket: ball.wicket,
+    ov: `${ball.over - 1}.${ball.ball}`,
+    bat: ball.batter,
+    bowl: ball.bowler,
+    runs: ball.batterRuns,
+    ext: ball.extraType !== 'none' ? `${ball.extraType}:${ball.extras}` : undefined,
+    tot: ball.totalRuns,
+    w: ball.wicket,
   };
 
-  const maxRetries = options?.maxRetries ?? MAX_RETRIES;
-  const baseDelay = options?.retryDelayMs ?? BASE_RETRY_DELAY_MS;
+  const result = await generateWithAiDetailed({
+    systemPrompt,
+    userPrompt: JSON.stringify(factObject),
+    maxTokens: 220,
+    temperature: 0.3,
+    timeoutMs: Math.min(env.AI_TIMEOUT_MS, 5000),
+    maxRetries: options?.maxRetries ?? 1,
+    retryDelayMs: options?.retryDelayMs ?? 300,
+  });
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const result = await generateWithAiDetailed({
-      systemPrompt,
-      userPrompt: `Delivery data: ${JSON.stringify(factObject)}`,
-      maxTokens: 60,
-      temperature: 0.3,
-      timeoutMs: Math.min(env.AI_TIMEOUT_MS, 5000),
-    });
-
-    if (result.response && result.response.text) {
-      const singleLine = result.response.text
-        .replace(/\s+/g, ' ')
-        .replace(/^["']|["']$/g, '')
-        .trim();
-      return {
-        text: singleLine.slice(0, 220),
-        source: 'ai',
-        provider: result.response.provider,
-        model: result.response.model,
-      };
-    }
-
-    if (!result.retryable || attempt === maxRetries) {
-      break;
-    }
-
-    await sleep(baseDelay * Math.pow(2, attempt));
+  if (result.response && result.response.text) {
+    const singleLine = result.response.text
+      .replace(/\s+/g, ' ')
+      .replace(/^["']|["']$/g, '')
+      .trim();
+    return {
+      text: singleLine.slice(0, 220),
+      source: 'ai',
+      provider: result.response.provider,
+      model: result.response.model,
+    };
   }
 
   return {
@@ -164,12 +157,11 @@ class CommentaryQueue {
   public enqueue(ball: BallLike): boolean {
     const key = ballKey(ball.matchId, ball.seq);
     if (this.pendingKeys.has(key) || this.activeKeys.has(key)) {
-      return false; // Duplicate prevented
+      return false;
     }
 
     this.pendingKeys.add(key);
 
-    // Insert keeping ascending seq order per queue scan
     const insertIdx = this.queue.findIndex(
       (item) => item.matchId === ball.matchId && item.seq > ball.seq,
     );
@@ -183,9 +175,6 @@ class CommentaryQueue {
     return true;
   }
 
-  /**
-   * Finds persisted balls without commentary and re-enqueues them in ascending order.
-   */
   public async recoverPendingCommentary(limit = 200): Promise<number> {
     const missing = await BallModel.find({
       $or: [{ commentary: { $exists: false } }, { commentary: '' }, { commentary: null }],
@@ -213,7 +202,7 @@ class CommentaryQueue {
       if (Date.now() - start > timeoutMs) {
         return;
       }
-      await sleep(20);
+      await new Promise((r) => setTimeout(r, 20));
     }
   }
 
@@ -236,11 +225,14 @@ class CommentaryQueue {
 
   private async process(ball: BallLike): Promise<void> {
     try {
-      // Idempotency check: skip regeneration if commentary already persisted
       const existing = await CommentaryModel.findOne({ matchId: ball.matchId, seq: ball.seq }).lean();
       if (existing) {
         await BallModel.updateOne(
-          { matchId: ball.matchId, seq: ball.seq, $or: [{ commentary: '' }, { commentary: { $exists: false } }] },
+          {
+            matchId: ball.matchId,
+            seq: ball.seq,
+            $or: [{ commentary: '' }, { commentary: { $exists: false } }],
+          },
           { $set: { commentary: existing.text, commentarySource: existing.source } },
         );
         return;
@@ -264,7 +256,7 @@ class CommentaryQueue {
               model: generated.model,
             },
           },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: 'after' },
         ),
         BallModel.updateOne(
           { matchId: ball.matchId, seq: ball.seq },

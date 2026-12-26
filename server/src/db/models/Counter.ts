@@ -21,7 +21,7 @@ export async function getNextSequence(matchId: string): Promise<number> {
   const updated = await CounterModel.findOneAndUpdate(
     { _id: `ball:${matchId}` },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
   ).lean();
   return updated.seq;
 }

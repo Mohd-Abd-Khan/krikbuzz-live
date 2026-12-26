@@ -28,10 +28,17 @@ export function createApp(): express.Express {
     }),
   );
 
-  app.use(
+  app.use((req, res, next) => {
+    const requestOrigin = req.headers.origin;
+    const host = req.headers.host;
+    const sameOrigin =
+      Boolean(requestOrigin) &&
+      Boolean(host) &&
+      (requestOrigin === `https://${host}` || requestOrigin === `http://${host}`);
+
     cors({
       origin: (origin, callback) => {
-        if (!origin) {
+        if (!origin || sameOrigin) {
           callback(null, true);
           return;
         }
@@ -46,8 +53,8 @@ export function createApp(): express.Express {
         callback(null, false);
       },
       credentials: true,
-    }),
-  );
+    })(req, res, next);
+  });
 
   app.use(express.json({ limit: '100kb' }));
 

@@ -15,16 +15,29 @@ export interface LlmResponse {
   model: string;
 }
 
+export interface AiCallResult {
+  response: LlmResponse | null;
+  retryable: boolean;
+  errorReason?: string;
+}
+
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 export function resolveAiProvider(): ActiveProviderConfig {
-  const apiKey = env.GEMINI_API_KEY?.trim() ?? '';
+  // Read live env first so runtime config/tests reflect changes accurately
+  const apiKey = (process.env.GEMINI_API_KEY ?? env.GEMINI_API_KEY ?? '').trim();
   if (!apiKey) {
     return { provider: 'none', apiKey: '', model: '' };
   }
 
+  const model =
+    (process.env.GEMINI_MODEL ?? env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL).trim() ||
+    DEFAULT_GEMINI_MODEL;
+
   return {
     provider: 'gemini',
     apiKey,
-    model: env.GEMINI_MODEL || 'gemini-2.0-flash',
+    model,
   };
 }
 
@@ -32,16 +45,16 @@ export function isLiveAiConfigured(): boolean {
   return resolveAiProvider().provider === 'gemini';
 }
 
-export async function generateWithAi(params: {
+export async function generateWithAiDetailed(params: {
   systemPrompt: string;
   userPrompt: string;
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
-}): Promise<LlmResponse | null> {
+}): Promise<AiCallResult> {
   const config = resolveAiProvider();
   if (config.provider === 'none' || !config.apiKey) {
-    return null;
+    return { response: null, retryable: false, errorReason: 'unconfigured' };
   }
 
   const controller = new AbortController();
@@ -72,24 +85,47 @@ export async function generateWithAi(params: {
     });
 
     if (!response.ok) {
-      logger.warn('Gemini API returned non-OK status; falling back to deterministic mode', {
+      const retryable = response.status === 429 || response.status >= 500;
+      logger.warn('Gemini API returned non-OK status', {
         status: response.status,
+        model: config.model,
+        retryable,
       });
-      return null;
+      return { response: null, retryable, errorReason: `http_${response.status}` };
     }
 
     const data = (await response.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    if (!text) return null;
-    return { text, provider: 'gemini', model: config.model };
+    if (!text) {
+      logger.warn('Gemini API returned empty candidate payload', { model: config.model });
+      return { response: null, retryable: false, errorReason: 'empty_response' };
+    }
+    return {
+      response: { text, provider: 'gemini', model: config.model },
+      retryable: false,
+    };
   } catch (err) {
-    logger.warn('Gemini API call failed or timed out; falling back to deterministic mode', {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    logger.warn('Gemini API call failed or timed out', {
+      model: config.model,
+      timeout: isAbort,
       error: err instanceof Error ? err.message : String(err),
     });
-    return null;
+    return { response: null, retryable: true, errorReason: isAbort ? 'timeout' : 'network_error' };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function generateWithAi(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<LlmResponse | null> {
+  const result = await generateWithAiDetailed(params);
+  return result.response;
 }

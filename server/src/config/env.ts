@@ -23,7 +23,7 @@ const EnvSchema = z.object({
     .transform((val) => val !== 'false' && val !== '0'),
   DEMO_BALL_INTERVAL_MS: z.coerce.number().int().min(200).max(60000).default(2500),
   GEMINI_API_KEY: z.string().trim().optional(),
-  GEMINI_MODEL: z.string().trim().min(1).default('gemini-2.0-flash'),
+  GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   AI_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(8000),
   AI_COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
 });

@@ -24,7 +24,7 @@ Complete these steps after obtaining your external credentials. Never commit `.e
 ## 4. Google Gemini API Key (Optional — Enables Live LLM)
 - [ ] Generate an API key in Google AI Studio.
 - [ ] Environment variable: `GEMINI_API_KEY` (backend only — never add `VITE_` prefix).
-- [ ] Optional model override: `GEMINI_MODEL` (defaults to `gemini-2.0-flash`).
+- [ ] Optional model override: `GEMINI_MODEL` (defaults to `gemini-3.5-flash-lite`).
 - [ ] Leave `GEMINI_API_KEY` blank to run transparently in deterministic fallback mode (`source: "fallback"`).
 
 ## 5. Render Web Service Deployment

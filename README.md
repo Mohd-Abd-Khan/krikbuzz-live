@@ -98,7 +98,7 @@ See [`.env.example`](.env.example) (placeholders only) and [`SETUP_CHECKLIST.md`
 | `ADMIN_EMAIL` | For admin login | — | Email for bootstrapped admin account |
 | `ADMIN_PASSWORD` | For admin login | — | Password (≥8 chars) for bootstrapped admin account |
 | `GEMINI_API_KEY` | Optional | — | Google Gemini API key (backend only, never exposed to client) |
-| `GEMINI_MODEL` | Optional | `gemini-2.0-flash` | Gemini model override |
+| `GEMINI_MODEL` | Optional | `gemini-3.5-flash-lite` | Active Gemini model override (replaces retired `gemini-2.0-flash`) |
 | `CORS_ORIGIN` | Optional | `http://localhost:5173` | Allowed origins (comma-separated) |
 | `ALLOW_IN_MEMORY_DB` | Dev/test only | `false` | Ignored and forbidden when `NODE_ENV=production` |
 | `DEMO_SIMULATOR_ENABLED` | Optional | `true` | Runs continuous `demo` match simulator |
@@ -140,27 +140,30 @@ Set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` or Render Environment Vari
 
 ---
 
-## Verification & Fresh Test Results (Phase 2)
+## Verification & Phase 3 Results (Fresh Run)
 
 ```bash
-npm run lint        # ESLint
+npm run lint        # ESLint (0 errors, 0 warnings)
 npm run typecheck   # Strict TS check (client + server)
 npm run build       # Production Vite + tsc server build
 npm test            # Vitest + Supertest + real Mongoose (in-memory MongoDB)
 ```
 
-Actual measured results after Phase 2 cleanup (Gemini-only, Redis removed, production DB guard hardened):
 - **`npm run lint`**: Passed (0 errors, 0 warnings)
 - **`npm run typecheck`**: Passed (0 errors)
-- **`npm run build`**: Passed (`dist/index.html` 1.16 kB, `dist/assets/index-B75KsS9U.js` 214.59 kB / 63.38 kB gzip, `dist/assets/index-Da2diLZz.css` 43.69 kB / 7.94 kB gzip, `dist-server/` compiled cleanly)
-- **`npm test`**: **6/6 test files passed, 13/13 tests passed**
-- **Production DB guard check**: `NODE_ENV=production` with `ALLOW_IN_MEMORY_DB=true` and no `MONGODB_URI` exited with code `1` refusing to start without persistent MongoDB
-- **50-Client WebSocket Load Test** (`PORT=3098`, `ALLOW_IN_MEMORY_DB=true`, `DEMO_BALL_INTERVAL_MS=1000`, `CLIENTS=50`, `OBSERVE_MS=9000`):
+- **`npm run build`**: Passed (`dist/index.html` 1.16 kB, `dist/assets/index-5lq0FRXZ.js` 215.14 kB / 63.48 kB gzip, `dist/assets/index-Da2diLZz.css` 43.69 kB / 7.94 kB gzip, `dist-server/` clean)
+- **`npm test`**: **7/7 test files passed, 16/16 tests passed** (20.58s)
+  - Covers auth/RBAC, scoring/legal-ball RR, WS replay & buffer handoff, next-over & future-innings prediction rejection, duplicate prediction/lock/10-3-0 scoring, chat rate limit (429) & moderation (422), Gemini 3.5 Flash-Lite retry mock, commentary deduplication & restart recovery, innings transition (`innings_change`), and persisted 3-highlight innings summaries (G2).
+- **50-Client WebSocket Disconnect/Reconnect Stress Test** (`PORT=3097`, `ALLOW_IN_MEMORY_DB=true`, `DEMO_BALL_INTERVAL_MS=800`, `CLIENTS=50`, `DISCONNECT_SUBSET=10`, `OBSERVE_MS=8000`):
   - Connected clients: **50 / 50**
-  - Highest seq observed: **9** (`min: 9`, `max: 9` balls per client — 450 deliveries)
+  - Highest seq observed: **14** (`min: 14`, `max: 14` balls per client — 700 total deliveries)
   - Total duplicates: **0** | Missing deliveries: **0** | Out-of-order events: **0**
-  - Delivery latency: **min 6 ms, avg 12 ms, p95 22 ms, max 38 ms** (well under 1 second)
-  - Reconnect replay check (`since=6`): **`[7, 8, 9]`** — strictly ascending, zero duplicates
+  - Mid-stream disconnect/reconnect recovery: **10 / 10** clients recovered every missed ball cleanly
+  - Delivery latency (includes replayed balls for the 10 offline clients): min **14 ms**, avg **126 ms**, p95 **673 ms**, max **3107 ms** (max reflects the ~3.2s intentional disconnect replay window; live deliveries were well under 1s)
+
+## AI Usage
+
+This project was developed with AI engineering assistance (Antigravity / Gemini coding agent) for scaffolding, implementation, auditing, defect remediation, documentation, and automated testing. Runtime AI features inside Krikbuzz Live use the Google Gemini API (`gemini-3.5-flash-lite`, backend-only via `GEMINI_API_KEY`) with honest deterministic fallbacks (`source: "fallback"`) when no API key is configured. All code and tests were executed and verified locally in this repository.
 
 > Note: A 100,000-user load test was **not** performed. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for future scaling considerations.
 

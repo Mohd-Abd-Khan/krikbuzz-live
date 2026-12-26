@@ -30,6 +30,7 @@ Use this concise guide to understand and explain the most important code paths d
 - **`server/src/middleware/rateLimit.ts` + `server/src/routes/chat.ts`**: Sliding window enforces 5 messages per 10s per user (`429`). `moderateChatMessage()` runs fast deterministic safety checks plus optional Gemini moderation and rejects abusive content with HTTP `422`.
 
 ## 6. Grounded Gemini AI Pipeline
-- **`server/src/services/ai/provider.ts`**: Backend-only Google Gemini REST adapter (`GEMINI_API_KEY`, `GEMINI_MODEL`, default `gemini-2.0-flash`) with `AbortController` timeouts and transparent fallback reporting (`provider: 'none'` when unset).
-- **`server/src/services/ai/commentary.ts` → `CommentaryQueue`**: Bounded-concurrency asynchronous worker queue guaranteeing slow or failing Gemini calls never stall the ball feed.
+- **`server/src/services/ai/provider.ts`**: Backend-only Google Gemini REST adapter (`GEMINI_API_KEY`, `GEMINI_MODEL`, default `gemini-3.5-flash-lite`) with `AbortController` timeouts, retryable error classification, and transparent fallback reporting (`provider: 'none'` when unset).
+- **`server/src/services/ai/commentary.ts` → `CommentaryQueue`**: Non-dropping, deduplicated, ascending-order asynchronous worker queue with exponential backoff retries and startup recovery (`recoverPendingCommentary()`).
+- **`server/src/services/ai/inningsSummary.ts`**: Generates and persists exactly 3 grounded highlights once per completed innings (`InningsSummaryModel` unique index on `{ matchId, cycle, innings }`).
 - **`server/src/services/ai/askMatch.ts` → `askTheMatch()`**: Builds a compact factual evidence JSON from MongoDB + `scoring.ts`, rejects out-of-scope/prompt-injection inputs upfront, instructs Gemini to use only the evidence, and checks returned numbers against the evidence to prevent hallucinations.

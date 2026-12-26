@@ -88,6 +88,8 @@ flowchart LR
   - **Query Index**: `{ matchId: 1, createdAt: -1 }`
 - **`commentaries`**: `matchId`, `seq`, `innings`, `over`, `ball`, `text`, `source`, `provider`, `model`.
   - **Unique Index**: `{ matchId: 1, seq: 1 }`
+- **`inningssummaries`**: `matchId`, `cycle`, `innings`, `battingTeam`, `bowlingTeam`, `totalRuns`, `wickets`, `overs`, `runRate`, `highlights` (validated length = 3), `source`, `provider`, `modelName`.
+  - **Unique Index**: `{ matchId: 1, cycle: 1, innings: 1 }`
 
 ## 4. Race-Safe WebSocket Replay Flow
 

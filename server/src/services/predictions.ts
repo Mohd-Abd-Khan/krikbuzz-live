@@ -30,6 +30,39 @@ export function calculatePredictionPoints(
   return 0;
 }
 
+/**
+ * Computes the EXACT next unstarted 1-based over in the current innings.
+ * Returns null if all overs in the current innings have already started.
+ */
+export async function getExpectedNextOver(params: {
+  matchId: string;
+  cycle: number;
+  innings: number;
+  oversPerInnings: number;
+}): Promise<number | null> {
+  const innBalls = await BallModel.find({
+    matchId: params.matchId,
+    cycle: params.cycle,
+    innings: params.innings,
+  })
+    .select('over isLegal')
+    .lean();
+
+  let legalBalls = 0;
+  const startedOvers = new Set<number>();
+  for (const b of innBalls) {
+    if (b.isLegal) legalBalls += 1;
+    startedOvers.add(b.over);
+  }
+
+  let candidate = Math.floor(legalBalls / 6) + 1;
+  while (startedOvers.has(candidate) && candidate <= params.oversPerInnings) {
+    candidate += 1;
+  }
+
+  return candidate <= params.oversPerInnings ? candidate : null;
+}
+
 export async function submitPrediction(params: {
   matchId: string;
   userId: string;
@@ -51,15 +84,16 @@ export async function submitPrediction(params: {
     );
   }
 
-  if (params.innings < match.currentInnings) {
+  // Strictly require current active innings (neither past nor future innings allowed)
+  if (params.innings !== match.currentInnings) {
     throw new AppError(
       409,
-      `Predictions for innings ${params.innings} are closed because innings ${match.currentInnings} is active.`,
-      'PREDICTION_LOCKED',
+      `Predictions must target the active innings (${match.currentInnings}).`,
+      'INVALID_INNINGS',
     );
   }
 
-  // Check if target over has already started (any ball persisted for this match cycle + innings + over)
+  // Check if target over has already started (locked)
   const existingBall = await BallModel.exists({
     matchId: params.matchId,
     cycle: match.cycle,
@@ -72,6 +106,30 @@ export async function submitPrediction(params: {
       409,
       `Predictions for innings ${params.innings}, over ${params.over} are locked because the over has already begun.`,
       'PREDICTION_LOCKED',
+    );
+  }
+
+  // Enforce predicting ONLY the exact next upcoming over (prevent arbitrary future-over predictions)
+  const expectedNextOver = await getExpectedNextOver({
+    matchId: params.matchId,
+    cycle: match.cycle,
+    innings: match.currentInnings,
+    oversPerInnings: match.oversPerInnings,
+  });
+
+  if (expectedNextOver === null) {
+    throw new AppError(
+      409,
+      `All overs in innings ${match.currentInnings} have already started.`,
+      'PREDICTION_LOCKED',
+    );
+  }
+
+  if (params.over !== expectedNextOver) {
+    throw new AppError(
+      409,
+      `Predictions must target the next upcoming over (innings ${match.currentInnings}, over ${expectedNextOver}).`,
+      'INVALID_TARGET_OVER',
     );
   }
 
@@ -131,23 +189,41 @@ export async function scoreCompletedOver(params: {
     innings: params.innings,
     over: params.over,
     status: 'pending',
-  });
+  })
+    .select('_id bucket')
+    .lean();
 
   if (pending.length === 0) {
     return { scoredCount: 0, actualRuns, actualBucket };
   }
 
   const now = new Date();
+  let newlyScored = 0;
+
+  // Atomic per-prediction update guards against double scoring under concurrent execution
   await Promise.all(
     pending.map(async (pred) => {
-      pred.actualRuns = actualRuns;
-      pred.actualBucket = actualBucket;
-      pred.points = calculatePredictionPoints(pred.bucket, actualBucket);
-      pred.status = 'scored';
-      pred.scoredAt = now;
-      await pred.save();
+      const updated = await PredictionModel.updateOne(
+        { _id: pred._id, status: 'pending' },
+        {
+          $set: {
+            actualRuns,
+            actualBucket,
+            points: calculatePredictionPoints(pred.bucket, actualBucket),
+            status: 'scored',
+            scoredAt: now,
+          },
+        },
+      );
+      if (updated.modifiedCount > 0) {
+        newlyScored += 1;
+      }
     }),
   );
+
+  if (newlyScored === 0) {
+    return { scoredCount: 0, actualRuns, actualBucket };
+  }
 
   logger.info('Scored over predictions', {
     matchId: params.matchId,
@@ -155,7 +231,7 @@ export async function scoreCompletedOver(params: {
     over: params.over,
     actualRuns,
     actualBucket,
-    scoredCount: pending.length,
+    scoredCount: newlyScored,
   });
 
   const leaderboard = await getLeaderboard(params.matchId);
@@ -168,7 +244,7 @@ export async function scoreCompletedOver(params: {
     leaderboard,
   });
 
-  return { scoredCount: pending.length, actualRuns, actualBucket };
+  return { scoredCount: newlyScored, actualRuns, actualBucket };
 }
 
 export interface LeaderboardEntry {

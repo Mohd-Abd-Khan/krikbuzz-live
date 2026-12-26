@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { UserModel } from '../db/models/User.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { authRateLimitMiddleware } from '../middleware/rateLimit.js';
 import { validateBody } from '../middleware/validate.js';
 
 export const authRouter = Router();
@@ -27,7 +28,7 @@ const LoginSchema = z.object({
   password: z.string().min(1, 'Password is required').max(128),
 });
 
-authRouter.post('/signup', validateBody(SignupSchema), async (req, res, next) => {
+authRouter.post('/signup', authRateLimitMiddleware, validateBody(SignupSchema), async (req, res, next) => {
   try {
     const { email, password, name } = req.body as z.infer<typeof SignupSchema>;
     const normalizedEmail = email.toLowerCase();
@@ -61,7 +62,7 @@ authRouter.post('/signup', validateBody(SignupSchema), async (req, res, next) =>
   }
 });
 
-authRouter.post('/login', validateBody(LoginSchema), async (req, res, next) => {
+authRouter.post('/login', authRateLimitMiddleware, validateBody(LoginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body as z.infer<typeof LoginSchema>;
     const normalizedEmail = email.toLowerCase();

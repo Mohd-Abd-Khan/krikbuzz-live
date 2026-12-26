@@ -18,6 +18,15 @@ export function AuthModal() {
     setError(null);
   }, [authModalMode, authModalOpen]);
 
+  useEffect(() => {
+    if (!authModalOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAuthModal();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [authModalOpen, closeAuthModal]);
+
   if (!authModalOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {

@@ -58,6 +58,31 @@ export class SlidingWindowRateLimiter {
 // Mandatory requirement: max 5 chat messages per user within 10 seconds
 export const chatLimiter = new SlidingWindowRateLimiter(5, 10_000);
 
+// Auth brute-force limiter (relaxed in test mode)
+export const authLimiter = new SlidingWindowRateLimiter(30, 60_000);
+
+export function authRateLimitMiddleware(req: Request, res: Response, next: NextFunction): void {
+  if (process.env.NODE_ENV === 'test') {
+    next();
+    return;
+  }
+  const key = req.ip || 'anonymous';
+  const result = authLimiter.check(key);
+  if (!result.allowed) {
+    const retrySeconds = Math.ceil(result.retryAfterMs / 1000);
+    res.setHeader('Retry-After', String(retrySeconds));
+    next(
+      new AppError(
+        429,
+        `Too many authentication attempts. Try again in ${retrySeconds}s.`,
+        'AUTH_RATE_LIMIT',
+      ),
+    );
+    return;
+  }
+  next();
+}
+
 export function chatRateLimitMiddleware(req: Request, res: Response, next: NextFunction): void {
   const key = req.user?.id || req.ip || 'anonymous';
   const result = chatLimiter.check(key);
